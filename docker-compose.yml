@@ -1,0 +1,108 @@
+# Запуск всего сервиса одной командой: API и интерфейс, каждый в своём контейнере.
+#
+#     docker compose up --build      # собрать образ и запустить (Ctrl+C — остановить)
+#     docker compose up -d --build   # то же, но в фоне
+#     docker compose logs -f api     # логи API
+#     docker compose down            # остановить и удалить контейнеры
+#
+# После запуска:
+#     интерфейс         http://localhost:8501
+#     API и документация http://localhost:8000/docs
+#
+# База данных НЕ в контейнере: это Postgres на этом компьютере со всеми 20 млн оценок.
+# Контейнеры ходят к нему по имени host.docker.internal («компьютер, на котором
+# запущен Docker»). Перед первым запуском:
+#
+#   1. Добавить в .env строку подключения для контейнеров. Она такая же, как
+#      RECSYS_DB_URL, только вместо 127.0.0.1 или localhost — host.docker.internal:
+#          RECSYS_DB_URL_DOCKER=postgresql://postgres:пароль@host.docker.internal:5432/recsys
+#      Зачем отдельная строка: внутри контейнера 127.0.0.1 — это сам контейнер,
+#      а не твой компьютер, и с обычной строкой API базу не найдёт.
+#
+#   2. Если API падает с ошибкой «no pg_hba.conf entry for host "192.168.x.x"»,
+#      Postgres не пускает подключения не с 127.0.0.1. Тогда в файл
+#      C:\Program Files\PostgreSQL\18\data\pg_hba.conf добавить строку с адресом
+#      из ошибки (или всей подсетью Docker) и перезапустить службу postgresql-x64-18:
+#          host    all    all    192.168.65.0/24    scram-sha-256
+#
+# Откуда берутся ${...} ниже: Docker Compose сам читает файл .env из этой папки
+# и подставляет значения. Так пароль не попадает ни в этот файл, ни в образ.
+
+services:
+
+  # --- API: FastAPI + модель (api.py) ---
+  api:
+    build: .   # собрать образ по Dockerfile из этой папки
+    command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+
+    # Все переменные из .env попадают в контейнер (config.py их читает)...
+    env_file: .env
+    # ...но две из них внутри контейнера должны быть другими, и environment
+    # перекрывает значения из env_file.
+    environment:
+      # :? — если переменной нет в .env, compose остановится с понятной ошибкой
+      # вместо того, чтобы запустить API с пустой строкой подключения.
+      RECSYS_DB_URL: ${RECSYS_DB_URL_DOCKER:?добавьте RECSYS_DB_URL_DOCKER в .env, см. начало docker-compose.yml}
+      # movie.csv подключён внутрь контейнера по этому пути (см. volumes).
+      MOVIE_PATH: /data/movie.csv
+
+    # Файлы с компьютера, которые видны внутри контейнера. read_only — контейнер
+    # их только читает. Это не копии: замена файла на компьютере сразу видна внутри.
+    volumes:
+      # Справочник жанров: расчёт признаков (utils.get_genre_matrix) читает movie.csv.
+      - type: bind
+        source: ${MOVIE_PATH}
+        target: /data/movie.csv
+        read_only: true
+      # Обученные модели. После переобучения достаточно перезапустить контейнер,
+      # пересобирать образ не нужно.
+      - type: bind
+        source: ./artifacts/models
+        target: /app/artifacts/models
+        read_only: true
+
+    # «Порт компьютера:порт контейнера». Без этого API был бы доступен только
+    # другим контейнерам, а не браузеру.
+    ports:
+      - "8000:8000"
+
+    # На Windows и Mac host.docker.internal есть и так, а эта строка добавляет его
+    # и на Linux. Ничего не ломает, поэтому оставлена для переносимости.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    # Проверка здоровья: Docker периодически дёргает /health. Пока API не ответит,
+    # контейнер считается «starting», и интерфейс не запускается (см. depends_on).
+    # curl в slim-образе нет, поэтому запрос делается самим Python.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s   # загрузка модели и справочника фильмов при старте
+
+    restart: unless-stopped   # перезапустить, если упал (но не после docker compose down)
+
+  # --- Интерфейс: Streamlit (app.py) ---
+  app:
+    # Тот же Dockerfile, что у API, отличается только команда. Второй раз образ
+    # собирается мгновенно: все слои уже лежат в кэше после сборки API.
+    build: .
+    command:
+      - streamlit
+      - run
+      - app.py
+      - --server.address=0.0.0.0           # принимать подключения извне контейнера
+      - --server.port=8501
+      - --server.headless=true             # не спрашивать почту и не открывать браузер
+      - --browser.gatherUsageStats=false   # не отправлять статистику в Streamlit
+    environment:
+      # Внутри сети compose контейнеры находят друг друга по имени сервиса:
+      # для интерфейса API живёт по адресу http://api:8000.
+      API_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy   # ждать, пока API пройдёт проверку здоровья
+    restart: unless-stopped

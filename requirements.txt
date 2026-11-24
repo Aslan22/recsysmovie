@@ -1,0 +1,31 @@
+# Зависимости проекта. Версии зафиксированы (==), чтобы у всех, кто ставит проект,
+# и в Docker-образе было ровно то же, на чём всё проверялось.
+#
+# Установка в своё окружение:
+#     pip install -r requirements.txt
+
+# --- Данные и база ---
+numpy==2.3.1
+pandas==2.3.1
+pyarrow==24.0.0            # чтение/запись parquet в FeatureEngineering.forward()
+SQLAlchemy==2.0.50
+psycopg2-binary==2.9.13    # драйвер Postgres, через него SQLAlchemy ходит в базу
+python-dotenv==1.2.4       # config.py читает .env
+
+# --- Модели ---
+# В сервисе работает только CatBoost, но model.py импортирует все библиотеки сразу,
+# поэтому без остальных api.py не запустится.
+catboost==1.2.10
+lightgbm==4.7.0
+xgboost==3.4.1
+scikit-learn==1.8.0
+optuna==4.9.0
+joblib==1.5.1
+
+# --- Веб-сервис ---
+fastapi==0.142.2
+uvicorn==0.54.0            # сервер, который запускает api.py
+pydantic==2.13.5
+streamlit==1.67.0          # интерфейс app.py
+requests==2.32.4           # app.py ходит в API
+httpx==0.28.1              # нужен fastapi.testclient для проверок API без сервера

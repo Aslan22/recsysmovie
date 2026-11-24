@@ -31,9 +31,17 @@ class Recommender():
 
         candidates_: pd.DataFrame
         if self.random_candidates:
-            candidates_ = pd.read_sql('SELECT movie_id FROM ' + config.TABLE_MOVIES + ' '
-                             'ORDER BY random() '
-                             'LIMIT '+str(self.n_candidates), self.engine)
+            # Случайные фильмы, но только среди известных: у которых в датасете не меньше
+            # CANDIDATE_MIN_RATINGS оценок. Если брать из всех ~27 тыс. фильмов, почти все
+            # кандидаты оказываются малоизвестными, и модели не из чего выбрать то,
+            # что человек мог бы узнать. Число оценок берётся из movie_stats.
+            candidates_ = pd.read_sql(
+                text(f'SELECT movie_id FROM {config.TABLE_MOVIE_STATS} '
+                     f'WHERE movie_cnt >= :min_cnt '
+                     f'ORDER BY random() '
+                     f'LIMIT :n'),
+                self.engine,
+                params={'min_cnt': config.CANDIDATE_MIN_RATINGS, 'n': int(self.n_candidates)})
             return candidates_['movie_id'].to_numpy()
         else:
             return np.array([None])
