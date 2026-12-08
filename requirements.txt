@@ -4,6 +4,11 @@
 # Установка в своё окружение:
 #     pip install -r requirements.txt
 
+# Дополнительный адрес, откуда pip берёт пакеты: сборки PyTorch только для процессора.
+# Без него на Linux (в Docker) pip поставил бы PyTorch с CUDA для видеокарт:
+# это лишние несколько гигабайт в образе, а видеокарты в контейнере всё равно нет.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
 # --- Данные и база ---
 numpy==2.3.1
 pandas==2.3.1
@@ -21,6 +26,9 @@ xgboost==3.4.1
 scikit-learn==1.8.0
 optuna==4.9.0
 joblib==1.5.1
+# Нейросеть для отбора кандидатов (two_tower.py). '+cpu' — сборка без CUDA
+# с адреса из --extra-index-url выше.
+torch==2.12.1+cpu
 
 # --- Веб-сервис ---
 fastapi==0.142.2
@@ -29,3 +37,6 @@ pydantic==2.13.5
 streamlit==1.67.0          # интерфейс app.py
 requests==2.32.4           # app.py ходит в API
 httpx==0.28.1              # нужен fastapi.testclient для проверок API без сервера
+
+# --- Тесты ---
+pytest==9.2.0              # запуск: pytest (см. tests/)

@@ -1,0 +1,129 @@
+{
+  "info": {
+    "n_users": 5028,
+    "n_eligible": 5028,
+    "split_ts": "2008-11-24 20:51:21",
+    "k": 10,
+    "relevant_rating": 4.0,
+    "min_history": 20,
+    "n_candidates": 200,
+    "candidate_min_ratings": 1000,
+    "n_evaluated": 4866,
+    "mean_relevant": 38.35943279901356,
+    "total_seconds": 310
+  },
+  "metrics": {
+    "popular_mean": {
+      "n_users": 4866,
+      "seconds_per_user": 0.01,
+      "recall@10": {
+        "mean": 0.0349,
+        "ci95": 0.0024
+      },
+      "ndcg@10": {
+        "mean": 0.1194,
+        "ci95": 0.0051
+      },
+      "precision@10": {
+        "mean": 0.1003,
+        "ci95": 0.0044
+      },
+      "hit_rate@10": {
+        "mean": 0.4587,
+        "ci95": 0.014
+      }
+    },
+    "popular_count": {
+      "n_users": 4866,
+      "seconds_per_user": 0.005,
+      "recall@10": {
+        "mean": 0.0346,
+        "ci95": 0.0023
+      },
+      "ndcg@10": {
+        "mean": 0.1229,
+        "ci95": 0.0054
+      },
+      "precision@10": {
+        "mean": 0.1041,
+        "ci95": 0.0047
+      },
+      "hit_rate@10": {
+        "mean": 0.4398,
+        "ci95": 0.0139
+      }
+    },
+    "random_all+cb": {
+      "n_users": 4866,
+      "seconds_per_user": 0.12,
+      "recall@10": {
+        "mean": 0.0066,
+        "ci95": 0.001
+      },
+      "ndcg@10": {
+        "mean": 0.0269,
+        "ci95": 0.002
+      },
+      "precision@10": {
+        "mean": 0.0217,
+        "ci95": 0.0015
+      },
+      "hit_rate@10": {
+        "mean": 0.172,
+        "ci95": 0.0106
+      },
+      "cand_recall@200": {
+        "mean": 0.0182,
+        "ci95": 0.0013
+      }
+    },
+    "random_known+cb": {
+      "n_users": 4866,
+      "seconds_per_user": 0.118,
+      "recall@10": {
+        "mean": 0.013,
+        "ci95": 0.0012
+      },
+      "ndcg@10": {
+        "mean": 0.0515,
+        "ci95": 0.003
+      },
+      "precision@10": {
+        "mean": 0.0433,
+        "ci95": 0.0025
+      },
+      "hit_rate@10": {
+        "mean": 0.2781,
+        "ci95": 0.0126
+      },
+      "cand_recall@200": {
+        "mean": 0.0502,
+        "ci95": 0.0022
+      }
+    },
+    "top200_mean+cb": {
+      "n_users": 4866,
+      "seconds_per_user": 0.126,
+      "recall@10": {
+        "mean": 0.0466,
+        "ci95": 0.003
+      },
+      "ndcg@10": {
+        "mean": 0.127,
+        "ci95": 0.0048
+      },
+      "precision@10": {
+        "mean": 0.1017,
+        "ci95": 0.004
+      },
+      "hit_rate@10": {
+        "mean": 0.5148,
+        "ci95": 0.014
+      },
+      "cand_recall@200": {
+        "mean": 0.261,
+        "ci95": 0.0061
+      }
+    }
+  }
+}

@@ -51,6 +51,31 @@ class FeatureEngineering():
                 'av_rating_movie':q.at[0, 'movie_sum'] / q.at[0, 'movie_cnt']}
 
 
+    def get_movies_stats(self, movie_ids) -> pd.DataFrame:
+        """
+        То же, что get_movie_stats, но сразу для многих фильмов и одним запросом.
+
+        Возвращает таблицу с индексом movie_id (в том же порядке, что movie_ids)
+        и колонками movie_cnt, av_rating_movie. Для фильмов, которых нет в movie_stats,
+        как и в get_movie_stats: movie_cnt = 0, av_rating_movie = NaN.
+        """
+        ids = [int(m) for m in movie_ids]   # numpy-числа -> обычные int для psycopg2
+        q = pd.read_sql(
+            text(f'SELECT movie_id, movie_cnt, movie_sum FROM {config.TABLE_MOVIE_STATS} '
+                 f'WHERE movie_id = ANY(:ids)'),
+            con=self.engine,
+            params={'ids': ids}
+        ).set_index('movie_id')
+
+        # reindex расставляет строки в порядке movie_ids (повторы сохраняются),
+        # а для отсутствующих фильмов ставит NaN.
+        q = q.reindex(ids)
+        return pd.DataFrame({
+            'movie_cnt': q['movie_cnt'].fillna(0),
+            'av_rating_movie': q['movie_sum'] / q['movie_cnt'],
+        }, index=q.index)
+
+
     def chunk_transform(self, engine, user_ids: tuple=config.USER_ID_RANGE, save_mode: bool=False, table_name: str=config.TABLE_RATING_UPD, load_option: str='sql', n_chunk: int=0):
         l, r = user_ids
 
@@ -203,25 +228,71 @@ class FeatureEngineering():
 
 
     def make_rows(self, user_id: int=1, movie_ids: np.ndarray=None) -> list[dict]:
+        """
+        Признаки для пар (user_id, фильм-кандидат): по одной строке-словарю на каждый
+        фильм из movie_ids, в том же порядке. Используется в Recommender.predict_rating.
+
+        Как устроено. Признаки строки в transform() считаются только по оценкам ДО неё,
+        поэтому кандидат добавляется в историю «виртуальной» строкой в самом конце,
+        и её признаки — это признаки пользователя по всей истории. Из 64 признаков
+        модели почти все (число оценок, средняя, std, min, max, доли и средние по
+        жанрам) зависят только от пользователя и одинаковы для всех кандидатов.
+        От кандидата зависят только его жанры, movie_cnt и av_rating_movie.
+
+        Поэтому:
+          1) признаки пользователя считаются ОДИН раз — transform() с одной
+             виртуальной строкой (раньше transform вызывался по всей истории
+             для каждого из 200 кандидатов);
+          2) жанры всех кандидатов берутся из матрицы жанров одной индексацией;
+          3) movie_cnt и av_rating_movie — одним запросом к movie_stats
+             (раньше — отдельный запрос на каждого кандидата).
+        Результат совпадает со старой версией (проверено тестом
+        tests/test_features.py), а работает в десятки раз быстрее.
+        """
+        if movie_ids is None or len(movie_ids) == 0:
+            return []
+        movie_ids = [int(m) for m in movie_ids]
+
         X = pd.read_sql(
             text(f"SELECT * FROM {config.TABLE_RATING} WHERE user_id=:uid "
                  f"UNION ALL "
                  f"SELECT * FROM {config.TABLE_RATING_NEW} WHERE user_id=:uid"),
             con=self.engine, params={'uid':int(user_id)}
         )
+        X['ts'] = pd.to_datetime(X['ts'])
 
-        data = []
-        for i in movie_ids:
-            q = self.get_movie_stats(i)
-            X_ = pd.concat([X,
-                            pd.DataFrame({'user_id':[user_id], 'movie_id':[i], 'rating':[0.0],
-                                          'ts':[pd.Timestamp.now()]})
-            ], ignore_index=True)
-            data.append(
-                self.transform(X_.drop(columns=['rating']), X_['rating'], last=True).to_dict() | q
-            )
+        # Время виртуальной строки: на секунду позже самой поздней оценки.
+        # Раньше здесь было pd.Timestamp.now(), и это ломалось в Docker: в контейнере
+        # часы в UTC, а Postgres пишет время оценок по Москве (на 3 часа больше).
+        # Свежие оценки из сервиса оказывались «в будущем» относительно виртуальной
+        # строки и не попадали в признаки. Само время в признаки модели не входит,
+        # важно только, чтобы строка стояла последней.
+        last_ts = X['ts'].max() + pd.Timedelta(seconds=1) if len(X) else pd.Timestamp.now()
 
-        return data
+        # 1) Признаки пользователя: одна виртуальная строка, один transform.
+        #    movie_id у неё — первый кандидат, но жанровые колонки ниже всё равно заменяются.
+        X_ = pd.concat([X,
+                        pd.DataFrame({'user_id': [user_id], 'movie_id': [movie_ids[0]],
+                                      'rating': [0.0], 'ts': [last_ts]})
+        ], ignore_index=True)
+        user_row = self.transform(X_.drop(columns=['rating']), X_['rating'], last=True)
+
+        # 2) Колонки, которые зависят от кандидата: жанры (как в transform, через матрицу
+        #    жанров; для фильма, которого нет в матрице, — NaN, как при join в transform).
+        gm = utils.get_genre_matrix()
+        genres = gm.reindex(movie_ids)
+
+        # 3) Статистики фильмов одним запросом.
+        stats = self.get_movies_stats(movie_ids)
+
+        # Склейка: строка пользователя, повторённая для каждого кандидата, + колонки кандидата.
+        user_part = user_row.drop(labels=list(gm.columns) + ['movie_id'])
+        rows = pd.DataFrame([user_part.to_dict()] * len(movie_ids))
+        rows['movie_id'] = movie_ids
+        rows[list(gm.columns)] = genres.to_numpy()
+        rows['movie_cnt'] = stats['movie_cnt'].to_numpy()
+        rows['av_rating_movie'] = stats['av_rating_movie'].to_numpy()
+        return rows.to_dict('records')
 
 
 

@@ -1,10 +1,11 @@
 """
 Офлайн-оценка качества рекомендаций: Recall@K, NDCG@K и др. (см. metrics.py).
 
-Запуск из корня проекта (около 25 минут, база должна быть запущена):
+Запуск из корня проекта (база должна быть запущена):
 
-    python evaluate.py                  # 500 пользователей, 6 процессов
-    python evaluate.py --n-users 100    # быстрее, но интервалы шире
+    python evaluate.py                          # все подходящие пользователи (~5 тыс.), 8 процессов
+    python evaluate.py --n-users 500            # быстрее, но интервалы шире
+    python evaluate.py --methods popular_mean two_tower two_tower+cb   # только часть методов
 
 Результаты: reports/ranking_metrics.json (все числа) и reports/ranking_metrics.md (таблица).
 
@@ -43,10 +44,18 @@
     popular_mean      — лучшие по сглаженной средней (Recommender.top_films, холодный старт)
     popular_count     — фильмы с наибольшим числом оценок
     random_all+cb     — 200 случайных фильмов из всех + CatBoost (первая версия сервиса)
-    random_known+cb   — 200 случайных среди известных (Recommender.candidates) + CatBoost (сейчас)
-    top200_mean+cb    — 200 лучших по сглаженной средней + CatBoost
+    random_known+cb   — 200 случайных среди известных + CatBoost (режим 'random_known')
+    top200_mean+cb    — 200 лучших по сглаженной средней + CatBoost (режим 'popular')
+    two_tower         — топ-10 самой нейросети, без CatBoost
+    two_tower+cb      — 200 кандидатов нейросети + CatBoost (режим 'two_tower')
 
-Для методов с CatBoost отдельно считается recall кандидатов (cand_recall@200):
+Методы two_tower считаются, только если есть two_tower.py и обученная модель
+(TwoTowerRetriever.load() работает). Нейросеть должна быть обучена только на оценках
+до SPLIT_TS, иначе она заранее видит тестовый период, и сравнение нечестное.
+Для пользователей без понравившихся фильмов до SPLIT_TS режим 'two_tower', как и в
+сервисе, переключается на популярные кандидаты.
+
+Для методов с отбором кандидатов отдельно считается recall кандидатов (cand_recall@200):
 какая доля понравившихся фильмов вообще попала в 200 кандидатов. Это потолок:
 выше него CatBoost подняться не может, он только переставляет кандидатов.
 """
@@ -76,7 +85,20 @@ MIN_HISTORY = 20          # минимум оценок до SPLIT_TS, чтоб�
 # Как в orcestre.ipynb: пользователи, на которых обучалась модель.
 N_TRAIN_USERS = 10000
 
-METHODS = ['popular_mean', 'popular_count', 'random_all+cb', 'random_known+cb', 'top200_mean+cb']
+METHODS = ['popular_mean', 'popular_count', 'random_all+cb', 'random_known+cb', 'top200_mean+cb',
+           'two_tower', 'two_tower+cb']
+TWO_TOWER_METHODS = ['two_tower', 'two_tower+cb']
+
+
+def two_tower_available() -> bool:
+    """Есть ли two_tower.py и обученная модель."""
+    try:
+        import two_tower
+        two_tower.TwoTowerRetriever.load()
+        return True
+    except (ImportError, FileNotFoundError) as e:
+        print(f'Нейросеть недоступна ({e!r}), методы {TWO_TOWER_METHODS} пропущены.')
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -209,11 +231,19 @@ def run_method(name: str, rec: recommender.Recommender, engine, user_id: int, se
 
     if name == 'random_known+cb':
         set_seed(engine, user_id)
-        cands = [int(x) for x in rec.candidates(user_id=user_id)]
+        cands = [int(x) for x in rec.candidates(user_id=user_id, mode='random_known')]
         return rerank(rec, user_id, cands, seen), cands
 
     if name == 'top200_mean+cb':
-        cands = [int(x) for x in rec.top_films(config.N_CANDIDATES, user_id=user_id)]
+        cands = [int(x) for x in rec.candidates(user_id=user_id, mode='popular')]
+        return rerank(rec, user_id, cands, seen), cands
+
+    if name in TWO_TOWER_METHODS:
+        # Кандидаты нейросети, лучшие первыми, уже без оценённых. Это ровно то,
+        # что сервис отдаёт CatBoost в режиме 'two_tower'.
+        cands = [int(x) for x in rec.candidates(user_id=user_id, mode='two_tower')]
+        if name == 'two_tower':
+            return cands[:K], cands          # сама нейросеть: её первые K
         return rerank(rec, user_id, cands, seen), cands
 
     raise ValueError(name)
@@ -284,13 +314,20 @@ def to_markdown(summary: dict, info: dict) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[1])
-    parser.add_argument('--n-users', type=int, default=500)
-    parser.add_argument('--workers', type=int, default=6)
+    parser.add_argument('--n-users', type=int, default=0,
+                        help='сколько пользователей взять; 0 — всех подходящих')
+    parser.add_argument('--workers', type=int, default=8)
     parser.add_argument('--methods', nargs='+', default=METHODS, choices=METHODS)
+    parser.add_argument('--out', default='ranking_metrics',
+                        help='имя файлов отчёта в reports/ (без расширения)')
     args = parser.parse_args()
 
+    # Методы нейросети — только если она есть (иначе они молча совпали бы с 'popular').
+    if any(m in TWO_TOWER_METHODS for m in args.methods) and not two_tower_available():
+        args.methods = [m for m in args.methods if m not in TWO_TOWER_METHODS]
+
     t0 = time.time()
-    users, n_eligible = pick_users(args.n_users)
+    users, n_eligible = pick_users(args.n_users if args.n_users > 0 else 10 ** 9)
     truth = load_truth(users)
     print(f'Пользователей: {len(users)} из {n_eligible} подходящих, '
           f'в среднем понравившихся: {np.mean([len(truth.get(u, ())) for u in users]):.1f}')
@@ -314,10 +351,10 @@ def main():
             'total_seconds': round(time.time() - t0)}
 
     config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    with open(config.REPORTS_DIR / 'ranking_metrics.json', 'w', encoding='utf-8') as f:
+    with open(config.REPORTS_DIR / f'{args.out}.json', 'w', encoding='utf-8') as f:
         json.dump({'info': info, 'metrics': summary}, f, ensure_ascii=False, indent=2)
     md = to_markdown(summary, info)
-    with open(config.REPORTS_DIR / 'ranking_metrics.md', 'w', encoding='utf-8') as f:
+    with open(config.REPORTS_DIR / f'{args.out}.md', 'w', encoding='utf-8') as f:
         f.write(md)
     print(md)
     print(f'Сохранено в {config.REPORTS_DIR}, всего {time.time() - t0:.0f} c')

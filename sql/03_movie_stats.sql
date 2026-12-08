@@ -4,14 +4,16 @@
 --   - Recommender.top_films(): сглаженная средняя для холодного старта.
 --
 -- Хранится сумма, а не средняя: так статистику легко дополнять новой оценкой
--- (cnt + 1, sum + rating) без пересчёта по всем 20 млн строк.
+-- (cnt + 1, sum + rating) без пересчёта по всем 20 млн строк. Именно так делает
+-- Recommender.add_rating() при каждой оценке из сервиса.
 --
--- Запуск из корня проекта (после 01_base_tables.sql):
+-- Запуск из корня проекта (после 01_base_tables.sql и 02_service_tables.sql):
 --
 --   psql -U postgres -d recsys -f sql/03_movie_stats.sql
 --
--- Скрипт пересчитывает статистики по таблице rating заново, его можно запускать повторно.
--- Оценки из rating_new сюда пока не попадают: статистики посчитаны по датасету.
+-- Скрипт пересчитывает статистики заново по обеим таблицам: оценкам датасета (rating)
+-- и оценкам из сервиса (rating_new). Его можно запускать повторно, например чтобы
+-- сверить статистики после ручных правок в базе.
 
 \set ON_ERROR_STOP on
 
@@ -27,7 +29,9 @@ BEGIN;
 TRUNCATE movie_stats;
 INSERT INTO movie_stats (movie_id, movie_cnt, movie_sum)
 SELECT movie_id, COUNT(*), SUM(rating)
-FROM rating
+FROM (SELECT movie_id, rating FROM rating
+      UNION ALL
+      SELECT movie_id, rating FROM rating_new) AS all_ratings
 GROUP BY movie_id;
 COMMIT;
 

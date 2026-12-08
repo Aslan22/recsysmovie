@@ -1,6 +1,11 @@
 .env
 .idea/
 __pycache__/
+.pytest_cache/
 catboost_info/
 artifacts/
-reports/
+# Отчёты не хранятся в git, кроме метрик ранжирования: на них ссылается README.
+# reports/* (а не reports/), чтобы строки с ! ниже могли вернуть отдельные файлы.
+reports/*
+!reports/ranking_metrics.md
+!reports/ranking_metrics.json
