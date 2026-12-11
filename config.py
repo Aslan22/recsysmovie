@@ -237,3 +237,11 @@ FEATS_CATBOOST = ['count', 'mean_rate', 'std_rate', 'min_rate', 'max_rate', 'rat
        'Crime', 'Documentary', 'Drama', 'Fantasy', 'Film-Noir', 'Horror',
        'Musical', 'Mystery', 'Romance', 'Sci-Fi', 'Thriller', 'War', 'Western',
        'other', 'movie_cnt', 'av_rating_movie']
+
+# ---------------------------------------------------------------------------
+# 8. Параметры модели
+# ---------------------------------------------------------------------------
+
+N_EPOCH = 10
+LR_OPTIMIZER = 0.03
+BATCH = 10
