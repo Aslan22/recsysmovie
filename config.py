@@ -244,4 +244,6 @@ FEATS_CATBOOST = ['count', 'mean_rate', 'std_rate', 'min_rate', 'max_rate', 'rat
 
 N_EPOCH = 10
 LR_OPTIMIZER = 0.03
-BATCH = 10
+BATCH = 1024
+POS_WEIGHT = 350.0
+EMBEDDING_DIM = 32

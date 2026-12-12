@@ -122,10 +122,13 @@ class Recommender():
             history = self.liked_history(user_id) if retriever is not None else []
             # Без модели или без понравившихся фильмов нейросети не из чего строить
             # вектор пользователя — тогда работает запасной вариант, популярные.
+            # Пустой ответ нейросети — то же самое: все лайки человека вне её словаря
+            # (редкие или новые фильмы), и recommend вернул [].
             if retriever is not None and history:
                 ids = retriever.recommend(history, n=self.n_candidates,
                                           exclude=self.seen_movies(user_id))
-                return np.array(ids, dtype=np.int64)
+                if len(ids) > 0:
+                    return np.array(ids, dtype=np.int64)
             mode = 'popular'
 
         if mode == 'popular':

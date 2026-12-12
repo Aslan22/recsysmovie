@@ -85,6 +85,22 @@ def test_two_tower_falls_back_to_popular(temp_engine):
     assert list(r.candidates(NEW_USER, mode='two_tower')) == list(r.candidates(NEW_USER, mode='popular'))
 
 
+class EmptyRetriever(FakeRetriever):
+    """Нейросеть, у которой ни один лайк человека не попал в словарь: recommend возвращает []."""
+    def recommend(self, history, n=200, exclude=()):
+        self.calls.append((list(history), n, set(exclude)))
+        return []
+
+
+def test_two_tower_empty_answer_falls_back_to_popular(temp_engine):
+    r = recommender.Recommender(engine=temp_engine, candidates_mode='popular')
+    empty = EmptyRetriever()
+    r._retriever, r._retriever_loaded = empty, True
+    cands = r.candidates(1, mode='two_tower')
+    assert empty.calls                                # нейросеть спросили...
+    assert list(cands) == list(r.candidates(1, mode='popular'))   # ...и взяли популярные
+
+
 # --- рекомендации ----------------------------------------------------------
 
 def test_rec_excludes_seen(rec):

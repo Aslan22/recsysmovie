@@ -10,20 +10,31 @@ import evaluate
 from metrics import recall_at_k
 
 
-class TwoTower():
-    def __init__(self, TABLE_RATING=config.TABLE_RATING,
+class TwoTowerRetriever():
+    def __init__(self, model: nn.Embedding=None,
+                 movies_indx: dict=None,
+                 TABLE_RATING=config.TABLE_RATING,
                  RELEVANT_RATING=evaluate.RELEVANT_RATING,
                  SPLIT_TS=evaluate.SPLIT_TS,
                  RECSYS_DB_URL=config.RECSYS_DB_URL
                  ):
 
-        self.model = None
+        self.model = model
+        self.movies_indx = movies_indx
+        self.rev_movies_indx = None
+
+        if self.movies_indx is not None:
+            self.rev_movies_indx = {
+                v: i for i, v in self.movies_indx.items()
+            }
+
         self.TABLE_RATING = TABLE_RATING
         self.RELEVANT_RATING = RELEVANT_RATING
         self.SPLIT_TS = SPLIT_TS
         self.RECSYS_DB_URL = RECSYS_DB_URL
-        self.count_popfilms = 6619
-        self.movies_indx = dict()
+        if movies_indx is not None:
+            self.count_popfilms = len(movies_indx)
+
 
 
     def get_recall(self, x: pd.DataFrame, topk: int=200):
@@ -62,6 +73,10 @@ class TwoTower():
         self.movies_indx = {
             int(indx_pop[i]): i + 1 for i in range(len(indx_pop))
         }
+        self.rev_movies_indx = {
+            v: i for i, v in self.movies_indx.items()
+        }
+
 
 
         data_train = data_train[data_train['movie_id'].isin(indx_pop)]
@@ -103,10 +118,12 @@ class TwoTower():
 
     def fit(self, x: pd.DataFrame,
             x_valid: pd.DataFrame,
+            save_mode: bool=True,
             n_epoch: int=config.N_EPOCH,
             lr: float=config.LR_OPTIMIZER,
             verbose: bool=True,
             batch: int=config.BATCH,
+            pos_weight: float=config.POS_WEIGHT,
             **params):
 
         self.model = nn.Embedding(**params)
@@ -134,7 +151,7 @@ class TwoTower():
                 U = (H @ self.model.weight) / H.sum(dim=1, keepdim=True)
                 S = U @ self.model.weight.T
 
-                loss = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([350]), reduction='none')
+                loss = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([pos_weight]), reduction='none')
                 z = (loss(S, T) * msk).sum() / msk.sum()
                 zz.append(z.item())
                 optimizer.zero_grad()
@@ -144,48 +161,75 @@ class TwoTower():
             if verbose:
                 print(f'epoch: {epoch}, logloss: {np.mean(zz)}, recall: {self.get_recall(x_valid, topk=200)}')
 
+        if save_mode:
+            torch.save(self.model.state_dict(), config.TWO_TOWER_DIR / 'model.pt')
+            with open(config.TWO_TOWER_DIR / 'movies.json', 'w') as f:
+                json.dump(self.movies_indx, f)
 
-
-    def forward(self, **params):
+    def forward(self, save_mode: bool=True,
+                n_epoch: int=config.N_EPOCH,
+                lr: float=config.LR_OPTIMIZER,
+                batch: int=config.BATCH,
+                pos_weight: int=config.POS_WEIGHT,
+                **params):
         xt, xv = self.data_fit()
-        return self.fit(xt, xv, **params)
+        return self.fit(xt, xv,
+                        n_epoch=n_epoch,
+                        lr=lr,
+                        batch=batch,
+                        save_mode=save_mode,
+                        pos_weight=pos_weight,
+                        num_embeddings = self.count_popfilms + 1,
+                        padding_idx=0, embedding_dim=config.EMBEDDING_DIM)
 
-
-    def load(self, movies_path: pathlib.Path=config.TWO_TOWER_DIR / 'movies.json',
+    @classmethod
+    def load(cls, movies_path: pathlib.Path=config.TWO_TOWER_DIR / 'movies.json',
              model_path: pathlib.Path=config.TWO_TOWER_DIR / 'model.pt'):
         sd = torch.load(model_path, map_location='cpu')
-        self.model = nn.Embedding(sd.shape[0], sd.shape[1], padding_idx=0)
-        self.model.load_state_dict(sd)
+        model = nn.Embedding(sd['weight'].shape[0], sd['weight'].shape[1], padding_idx=0)
+        model.load_state_dict(sd)
 
         with open(movies_path, 'r') as f:
             q = json.load(f)
-            self.movies_indx = {int(i):v for i, v in q.items()}
+            movies_indx = {int(i):v for i, v in q.items()}
 
-        return self
+        return cls(model=model,
+                   movies_indx=movies_indx)
+
 
     def get_top(self, x: pd.DataFrame, k: int=200):
         pass
 
     def recommend(self, history: list[int],
-                  n: int=200, exc: list[int]=None):
+                  n: int=200, exclude: list[int]=None):
+
+
+
+        if exclude is None:
+            exclude = []
+
         idx_h = [self.movies_indx[i]
                for i in history if i in self.movies_indx]
         idx_exc = [self.movies_indx[i]
-               for i in exc if i in self.movies_indx]
+               for i in exclude if i in self.movies_indx]
 
-        h = torch.zeros((1, self.count_popfilms))
-        h[0, idx_h] = 1
+        if len(idx_h) == 0:
+            return []
+
+        with torch.no_grad():
+            h = torch.zeros((1, self.count_popfilms+1))
+            h[0, idx_h] = 1
 
 
-        u = (h @ self.model.weight) / h.sum(dim=1, keepdim=True)
-        s = u @ h.T
-        s[0, idx_exc] = float('-inf')
-        s[0, 0] = float('-inf')
+            u = (h @ self.model.weight) / h.sum(dim=1, keepdim=True)
+            s = u @ self.model.weight.T
+            s[0, idx_exc] = float('-inf')
+            s[0, 0] = float('-inf')
 
         top_n = torch.topk(s, dim=1,
                            k=n).indices[0].tolist()
         return [
-            self.movies_indx[i] for i in top_n
+            self.rev_movies_indx[i] for i in top_n
         ]
 
 
