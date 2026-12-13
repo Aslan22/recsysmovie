@@ -124,9 +124,11 @@ class TwoTowerRetriever():
             verbose: bool=True,
             batch: int=config.BATCH,
             pos_weight: float=config.POS_WEIGHT,
-            **params):
+            embedding_dim=config.EMBEDDING_DIM):
 
-        self.model = nn.Embedding(**params)
+        self.model = nn.Embedding(num_embeddings=self.count_popfilms+1,
+                                  embedding_dim=embedding_dim,
+                                  padding_idx=0)
         optimizer = torch.optim.Adam(self.model.parameters(), lr=lr)
         iter = (len(x) + batch - 1) // batch
 
@@ -170,8 +172,9 @@ class TwoTowerRetriever():
                 n_epoch: int=config.N_EPOCH,
                 lr: float=config.LR_OPTIMIZER,
                 batch: int=config.BATCH,
-                pos_weight: int=config.POS_WEIGHT,
-                **params):
+                pos_weight: float=config.POS_WEIGHT,
+                embedding_dim=config.EMBEDDING_DIM
+                ):
         xt, xv = self.data_fit()
         return self.fit(xt, xv,
                         n_epoch=n_epoch,
@@ -179,8 +182,7 @@ class TwoTowerRetriever():
                         batch=batch,
                         save_mode=save_mode,
                         pos_weight=pos_weight,
-                        num_embeddings = self.count_popfilms + 1,
-                        padding_idx=0, embedding_dim=config.EMBEDDING_DIM)
+                        embedding_dim=embedding_dim)
 
     @classmethod
     def load(cls, movies_path: pathlib.Path=config.TWO_TOWER_DIR / 'movies.json',
@@ -202,8 +204,6 @@ class TwoTowerRetriever():
 
     def recommend(self, history: list[int],
                   n: int=200, exclude: list[int]=None):
-
-
 
         if exclude is None:
             exclude = []
