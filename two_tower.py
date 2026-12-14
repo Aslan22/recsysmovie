@@ -64,10 +64,10 @@ class TwoTowerRetriever():
             f'ORDER BY user_id, ts'
         ), con=engine, params={'T': self.SPLIT_TS})
 
-        data_train = data_likes.loc[data_likes['ts'] < '2007-06-03 19:17:18', :]
+        data_train = data_likes.loc[data_likes['ts'] < config.SPLIT_TRAIN_VALID_TS, :]
 
         mg = data_train.groupby(by='movie_id').count()
-        indx_pop = mg.loc[mg['user_id'] >= 20, :].index
+        indx_pop = mg.loc[mg['user_id'] >= config.COEF_POP_FILM, :].index
         self.count_popfilms = len(indx_pop)
 
         self.movies_indx = {
@@ -82,7 +82,7 @@ class TwoTowerRetriever():
         data_train = data_train[data_train['movie_id'].isin(indx_pop)]
         data_train['idx'] = data_train['movie_id'].map(self.movies_indx)
 
-        ug = data_train.groupby(by='user_id').count()['movie_id'] >= 5
+        ug = data_train.groupby(by='user_id').count()['movie_id'] >= config.COEF_ACT_USER
         indx_us = data_train.groupby(by='user_id').count().loc[ug].index
 
         data_train = data_train[data_train['user_id'].isin(indx_us)]
@@ -104,7 +104,7 @@ class TwoTowerRetriever():
         q = list(data_valid.groupby(by='user_id')[['ts', 'idx']])
         rws = []
         for us_id, v in q:
-            msk = v['ts'] < '2007-06-03 19:17:18'
+            msk = v['ts'] < config.SPLIT_TRAIN_VALID_TS
             if np.sum(msk) == 0 or np.sum(msk) == len(v['ts']):
                 continue
             rws.append((us_id, v.loc[msk, 'idx'].values, v.loc[~msk, 'idx'].values))
@@ -199,8 +199,6 @@ class TwoTowerRetriever():
                    movies_indx=movies_indx)
 
 
-    def get_top(self, x: pd.DataFrame, k: int=200):
-        pass
 
     def recommend(self, history: list[int],
                   n: int=200, exclude: list[int]=None):
